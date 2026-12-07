@@ -591,9 +591,21 @@ async function processTask(id: number, config: AIConfig, signal?: AbortSignal) {
       body: isMultipart ? `[multipart/form-data: ${[...(body as FormData).keys()].join(', ')}]` : body,
     })
 
+    // Issue #26 upstream wiring (fusion-gateway#790): task-context headers on the submission
+    // request only — status polling is not consumption and stays in the gateway's
+    // unattributed bucket. Headers are honored only when the drama key is trusted by the
+    // gateway (correlation.trusted_task_keys); everyone else ignores them.
+    const taskContextHeaders: Record<string, string> = record.workItemId
+      ? {
+          'X-Fusion-Work-Item': String(record.workItemId),
+          'X-Fusion-Attempt-Id': String(record.id),
+          'X-Fusion-Idempotency-Key': `fusion-drama:sys-task:${record.id}`,
+        }
+      : {}
+
     const resp = await fetch(url, {
       method,
-      headers,
+      headers: { ...headers, ...taskContextHeaders },
       body: isMultipart ? (body as FormData) : JSON.stringify(body),
       // Sync API timeout: high-res long-duration video (10s @ 1088x1920, 241 frames two-stage) measured over 30min,
       // relaxed to 60min across the board (image tasks are far shorter, unaffected); couples with the queue watchdog abort

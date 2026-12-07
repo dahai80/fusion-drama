@@ -100,6 +100,18 @@ test('issue #26: bill aggregates accepted final-cut minutes and never fakes zero
   assert.match(ledger, /llmUnknownCalls: usageRows\.length - knownUsage\.length/)
 })
 
+test('issue #26: gateway task-context headers on submission only, never on polling', () => {
+  const gen = read('src/services/generation.ts')
+
+  // fusion-gateway#790 contract: work item / attempt / idempotency headers attribute
+  // the generation request to the ledger entry; polling stays unattributed
+  assert.match(gen, /'X-Fusion-Work-Item': String\(record\.workItemId\)/)
+  assert.match(gen, /'X-Fusion-Attempt-Id': String\(record\.id\)/)
+  assert.match(gen, /'X-Fusion-Idempotency-Key': `fusion-drama:sys-task:\$\{record\.id\}`/)
+  // headers merged into the submission request only (poll fetch builds its own headers)
+  assert.match(gen, /headers: \{ \.\.\.headers, \.\.\.taskContextHeaders \}/)
+})
+
 test('issue #26: ledger tables cleaned by drama and episode cascades', () => {
   const cascade = read('src/utils/cascade.ts')
 
