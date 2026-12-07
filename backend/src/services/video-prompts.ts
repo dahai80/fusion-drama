@@ -10,6 +10,7 @@ import { db, getInsertId, schema } from '../db/index.js'
 import { mastra } from '../mastra/index.js'
 import { buildAgentRequestContext } from '../agents/context.js'
 import { enqueueGpuWork } from './gpu-queue.js'
+import { recordLlmUsage } from './work-ledger.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 export interface VideoPromptBatchStatus {
@@ -172,6 +173,9 @@ export async function startVideoPromptBatch(
             `请先调用 read_storyboard_context 获取该分镜的画面描述(含【镜头N】子镜头与台词/旁白)、氛围及时长，据此生成 video_prompt(第一行是信息头：列出该分镜出场的人物与场景，用 @角色名/@场景名 引用；之后按 3 秒分段换行、用 @角色名/@场景名/@道具名 引用参考素材；段落内允许多镜头切镜，段与段可以是不同景别/角度/对象，但不跨场景，切镜点对齐分镜 description 的【镜头N】结构),然后调用 update_storyboard 保存到分镜 ID:${sb.id}。update_storyboard 参数只传 storyboard_id 和 video_prompt 两个键,不要回传该分镜的其他任何字段,不要重新拆分整集。`, // i18n: user-facing
           ].join('\n'),
         }], { maxSteps: 8, requestContext })
+        // Issue #26: agent multi-step path has no final usage token counts — record the call
+        // as an unknown-consumption row (never folded into zero; the bill shows the ≥ prefix)
+        await recordLlmUsage({ dramaId, episodeId, shotId: sb.id, source: 'video-prompt-agent' })
         // success is judged by what actually landed in the DB
         const [fresh] = await db.select().from(schema.storyboards).where(eq(schema.storyboards.id, sb.id))
         if ((fresh?.videoPrompt || '').trim()) task.completed++

@@ -85,6 +85,42 @@ export const MIGRATIONS: Migration[] = [
         'ALTER TABLE storyboards ADD COLUMN canvas_x REAL',
         'ALTER TABLE storyboards ADD COLUMN canvas_y REAL',
     ] },
+
+    // v9 issue #26 task-efficiency: work items + LLM usage ledger + sys_task linkage/fee columns.
+    // Tables also exist in sqlite-schema.ts idempotent DDL (fresh DBs); ALTERs here cover legacy DBs.
+    { version: 9, name: 'work-ledger', statements: [
+        `CREATE TABLE IF NOT EXISTS work_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            drama_id INTEGER NOT NULL,
+            episode_id INTEGER,
+            shot_id INTEGER,
+            parent_work_item_id INTEGER,
+            status TEXT DEFAULT 'open',
+            note TEXT,
+            accepted_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS uq_work_items_shot ON work_items (kind, shot_id) WHERE shot_id IS NOT NULL`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS uq_work_items_episode ON work_items (kind, episode_id) WHERE episode_id IS NOT NULL AND shot_id IS NULL`,
+        `CREATE INDEX IF NOT EXISTS idx_work_items_drama_id ON work_items (drama_id)`,
+        `CREATE TABLE IF NOT EXISTS llm_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            drama_id INTEGER,
+            episode_id INTEGER,
+            shot_id INTEGER,
+            source TEXT NOT NULL,
+            model TEXT,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            created_at TEXT NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_llm_usage_episode ON llm_usage (drama_id, episode_id)`,
+        'ALTER TABLE sys_task ADD COLUMN work_item_id INTEGER',
+        'ALTER TABLE sys_task ADD COLUMN fee_amount REAL',
+        'ALTER TABLE sys_task ADD COLUMN fee_currency TEXT',
+    ] },
 ]
 
 const MAX_BACKUPS = 10

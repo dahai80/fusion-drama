@@ -12,6 +12,7 @@ import { mastra } from '../mastra/index.js'
 import { buildAgentRequestContext } from '../agents/context.js'
 import { extractTools } from '../agents/tools/extract-tools.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+import { parseChatUsage, recordLlmUsage } from './work-ledger.js'
 import { enqueueGpuWork } from './gpu-queue.js'
 import { getActiveConfig, getTextProviderBaseUrl } from './ai.js'
 import { db, getInsertId, schema } from '../db/index.js'
@@ -165,6 +166,16 @@ async function directPropsExtraction(episodeId: number, dramaId: number, request
     }
 
     const result: any = await resp.json()
+    // Issue #26: copywriting LLM usage ledger (direct props extraction)
+    const usage = parseChatUsage(result)
+    await recordLlmUsage({
+        dramaId,
+        episodeId,
+        source: 'extraction-props',
+        model: textConfig.model,
+        promptTokens: usage?.promptTokens,
+        completionTokens: usage?.completionTokens,
+    })
     const text: string = result?.choices?.[0]?.message?.content?.trim() || ''
     logTaskProgress('Extract', 'props-direct-llm-response', { episodeId, textLen: text.length, textPreview: text.slice(0, 300) })
 

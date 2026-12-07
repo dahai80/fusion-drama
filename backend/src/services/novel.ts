@@ -17,6 +17,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { getActiveConfig, getTextProviderBaseUrl } from './ai.js'
 import { enqueueGpuWork } from './gpu-queue.js'
+import { parseChatUsage, recordLlmUsage } from './work-ledger.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { db, getInsertId, schema } from '../db/index.js'
 
@@ -114,7 +115,14 @@ function hardSplit(ch: NovelChunk, target: number, max: number): NovelChunk[] {
 }
 
 /** Single direct text-model call (inside the GPU serial queue); returns the text content, throws on failure */
-async function callTextModel(systemPrompt: string, userContent: string, maxTokens: number, label: string): Promise<string> {
+async function callTextModel(
+  systemPrompt: string,
+  userContent: string,
+  maxTokens: number,
+  label: string,
+  // Issue #26: ledger attribution context — usage rows carry the pipeline step that spent them
+  ledger?: { dramaId: number; episodeId?: number },
+): Promise<string> {
   const textConfig = await getActiveConfig('text')
   if (!textConfig) throw new Error('Text model service not configured')
   const baseUrl = getTextProviderBaseUrl(textConfig)
@@ -141,6 +149,18 @@ async function callTextModel(systemPrompt: string, userContent: string, maxToken
     throw new Error(`LLM ${resp.status}: ${errText.slice(0, 200)}`)
   }
   const result: any = await resp.json()
+  // Issue #26: copywriting LLM usage ledger (novel pipeline steps)
+  const usage = parseChatUsage(result)
+  if (ledger) {
+    await recordLlmUsage({
+      dramaId: ledger.dramaId,
+      episodeId: ledger.episodeId,
+      source: `novel-${label}`,
+      model: textConfig.model,
+      promptTokens: usage?.promptTokens,
+      completionTokens: usage?.completionTokens,
+    })
+  }
   const content: string = result?.choices?.[0]?.message?.content?.trim() || ''
   if (!content) throw new Error('LLM returned an empty response')
   logTaskProgress('Novel', `${label}-llm-response`, { textLen: content.length })
@@ -256,7 +276,7 @@ export async function outlineAllSegments(dramaId: number): Promise<void> {
       for (const seg of segments) {
         if (seg.outline) { done++; continue }
         const text = await enqueueGpuWork(`novel-outline-${dramaId}-${seg.seq}`, async () =>
-          callTextModel(OUTLINE_SYSTEM_PROMPT, seg.content, 2048, 'outline'))
+          callTextModel(OUTLINE_SYSTEM_PROMPT, seg.content, 2048, 'outline', { dramaId }))
         const parsed = extractNovelJson(text)
         if (!parsed) {
           logTaskWarn('Novel', 'outline-parse-fail', { dramaId, seq: seg.seq, textPreview: text.slice(0, 200) })
@@ -330,7 +350,7 @@ export async function planEpisodesFromOutlines(dramaId: number, targetMinutes = 
     callTextModel(PLAN_SYSTEM_PROMPT,
       // i18n: user-facing
       `全书分段剧情摘要（块 ${firstSeq}-${lastSeq}）：\n\n${digest}\n\n目标每集时长：${targetMinutes} 分钟。请规划分集。`,
-      8192, 'plan'))
+      8192, 'plan', { dramaId }))
   const plans = extractNovelJson(planText)
   if (!plans || !Array.isArray(plans) || !plans.length) throw new Error('Failed to parse episode plan')
   // Validate segment-range coverage
@@ -451,7 +471,7 @@ export async function rewriteEpisodeFromNovel(dramaId: number, episodeId: number
   const userContent = `【全剧人物卡】\n${characterCards}\n\n${recap ? `【前情提要】\n${recap}\n\n` : ''}【本集剧情梗概】\n${planJson.synopsis || ''}\n\n【小说原文】\n${sourceText}`
 
   const script = await enqueueGpuWork(`novel-rewrite-${dramaId}-${episodeId}`, async () =>
-    callTextModel(systemPrompt, userContent, 16_384, 'rewrite'))
+    callTextModel(systemPrompt, userContent, 16_384, 'rewrite', { dramaId, episodeId }))
 
   const ts = new Date().toISOString()
   await db.update(schema.episodes)
@@ -464,7 +484,7 @@ export async function rewriteEpisodeFromNovel(dramaId: number, episodeId: number
     const recapText = await enqueueGpuWork(`novel-recap-${dramaId}-${episodeId}`, async () =>
       // i18n: user-facing
       callTextModel('你是剧本助手。用 200 字内总结本集剧本的关键剧情进展（供下一集改编时衔接），只输出总结正文。',
-        script, 1024, 'recap'))
+        script, 1024, 'recap', { dramaId, episodeId }))
     await db.update(schema.novelEpisodePlans).set({ recap: recapText, updatedAt: ts })
       .where(eq(schema.novelEpisodePlans.id, plan.id))
   } catch (err) {

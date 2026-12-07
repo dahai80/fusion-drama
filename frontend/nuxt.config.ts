@@ -31,6 +31,11 @@ export default defineNuxtConfig({
           path: '/drama/:id/episode/:episodeNumber',
           file: fileURLToPath(new URL('./app/views/drama/episode.vue', import.meta.url)),
         },
+        {
+          name: 'drama-episode-bill',
+          path: '/drama/:id/episode/:episodeNumber/bill',
+          file: fileURLToPath(new URL('./app/views/drama/bill.vue', import.meta.url)),
+        },
       )
     },
   },

@@ -272,6 +272,46 @@ export const sysTask = sqliteTable('sys_task', {
   // v5 PRD §10.2 metric: retry provenance (points at the original task id when re-dispatching
   // a failed task)
   retryOf: integer('retry_of'),
+  // Issue #26 task-efficiency: work item this submission belongs to (shot item when
+  // storyboard_id is set, else the episode item). One row = one submission = one
+  // consumption event; status polling never creates rows.
+  workItemId: integer('work_item_id'),
+  // Issue #26: supplier/GPU real-money fee for this submission (video seconds x unit
+  // price from the config settings). NULL = unknown — the bill never shows a fake zero.
+  feeAmount: real('fee_amount'),
+  feeCurrency: text('fee_currency'),
+})
+
+// Issue #26: shot/episode work items. A shot is one work item, the episode is its parent;
+// acceptance (editor selection / delivery record) is recorded on the item, generation
+// completion alone is never adoption.
+export const workItems = sqliteTable('work_items', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  kind: text('kind').notNull(), // shot | episode
+  dramaId: integer('drama_id').notNull(),
+  episodeId: integer('episode_id'),
+  shotId: integer('shot_id'),
+  parentWorkItemId: integer('parent_work_item_id'),
+  status: text('status').default('open'), // open | accepted | rejected
+  note: text('note'),
+  acceptedAt: text('accepted_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+// Issue #26: copywriting LLM usage ledger, separate from media generation counts.
+// tokens may be NULL when the call produced no final usage (agent multi-step paths,
+// dropped streams) — unknown stays unknown, it is never folded into a zero.
+export const llmUsage = sqliteTable('llm_usage', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  dramaId: integer('drama_id'),
+  episodeId: integer('episode_id'),
+  shotId: integer('shot_id'),
+  source: text('source').notNull(),
+  model: text('model'),
+  promptTokens: integer('prompt_tokens'),
+  completionTokens: integer('completion_tokens'),
+  createdAt: text('created_at').notNull(),
 })
 
 export const videoMerges = sqliteTable('video_merges', {

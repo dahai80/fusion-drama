@@ -15,6 +15,8 @@ export interface AIConfig {
   model: string
   /** Sampling temperature; null means unset (follows the provider default). Stored in the ai_service_configs.settings JSON */
   temperature?: number | null
+  /** Raw settings JSON (issue #26: carries price_per_video_second/currency for supplier fee bookkeeping) */
+  settingsRaw?: string | null
 }
 
 /** Parses temperature from the settings JSON; invalid values are always treated as unset */
@@ -105,6 +107,7 @@ export async function getActiveConfig(serviceType: ServiceType): Promise<AIConfi
     apiKey: active.apiKey,
     model: models[0] || '',
     temperature: parseConfigTemperature(active.settings),
+    settingsRaw: active.settings,
   }
 }
 
@@ -159,5 +162,6 @@ export async function getConfigById(id: number): Promise<AIConfig | null> {
     apiKey: row.apiKey,
     model: models[0] || '',
     temperature: parseConfigTemperature(row.settings),
+    settingsRaw: row.settings,
   }
 }
