@@ -15,6 +15,7 @@ import { extractJson } from './extraction.js'
 import { storyboardTools } from '../agents/tools/storyboard-tools.js'
 import { buildAgentRequestContext } from '../agents/context.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+import { parseChatUsage, recordLlmUsage } from './work-ledger.js'
 import { enqueueGpuWork } from './gpu-queue.js'
 
 export interface StoryboardBreakdownResult {
@@ -155,6 +156,16 @@ export async function directStoryboardBreakdown(episodeId: number, dramaId: numb
     }
 
     const result: any = await resp.json()
+    // Issue #26: copywriting LLM usage ledger (direct storyboard breakdown)
+    const usage = parseChatUsage(result)
+    await recordLlmUsage({
+        dramaId,
+        episodeId,
+        source: 'storyboard-breakdown',
+        model: textConfig.model,
+        promptTokens: usage?.promptTokens,
+        completionTokens: usage?.completionTokens,
+    })
     const text: string = result?.choices?.[0]?.message?.content?.trim() || ''
     logTaskProgress('StoryboardBreakdown', 'llm-response', { episodeId, textLen: text.length, textPreview: text.slice(0, 300) })
 

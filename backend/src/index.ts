@@ -27,6 +27,7 @@ import skills from './routes/skills.js'
 import props from './routes/props.js'
 import settings from './routes/settings.js'
 import novel from './routes/novel.js'
+import workBill from './routes/workBill.js'
 import storage from './routes/storage.js'
 import serverUpdate from './routes/serverUpdate.js'
 import { requestLogger, errorHandler } from './middleware/logger.js'
@@ -116,6 +117,7 @@ api.route('/storage', storage)
 api.route('/settings', settings)
 api.route('/novel', novel)
 api.route('/server-update', serverUpdate)
+api.route('/work-bill', workBill)
 
 app.route('/api/v1', api)
 

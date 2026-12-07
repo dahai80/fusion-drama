@@ -85,6 +85,8 @@ export interface AIConfig {
   baseUrl: string
   apiKey: string
   model: string
+  /** Raw settings JSON (issue #26: carries price_per_video_second/currency for supplier fee bookkeeping) */
+  settingsRaw?: string | null
 }
 
 export interface ImageGenerationRecord {

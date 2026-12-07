@@ -8,6 +8,7 @@ import { getActiveConfig, getConfigById } from './ai.js'
 import { now } from '../utils/response.js'
 import { downloadFile, fetchImageAsCompressedDataUrl, generateImageThumb, readImageAsCompressedDataUrl, saveBase64Image } from '../utils/storage.js'
 import { extractVideoPoster } from '../utils/video-poster.js'
+import { computeVideoFee, ensureWorkItem, parseChatUsage, recordLlmUsage } from './work-ledger.js'
 import { getImageAdapter, getVideoAdapter } from './adapters/registry'
 import { isMiniMaxH3, isWan22Ti2v5b } from './adapters/fusion-video'
 import { enqueueGpuWork } from './gpu-queue'
@@ -178,6 +179,7 @@ async function createTask(
   fields: {
     storyboardId?: number
     dramaId?: number
+    episodeId?: number
     sceneId?: number
     characterId?: number
     propId?: number
@@ -189,10 +191,32 @@ async function createTask(
   params: Record<string, unknown>,
 ): Promise<number> {
   const ts = now()
+  // Issue #26: supplier fee for video submissions — video seconds x unit price from the
+  // config settings JSON; undefined (NULL) when no price is configured, never a fake zero
+  const fee = type === 'video'
+    ? computeVideoFee(config.settingsRaw, params.duration as number | undefined)
+    : undefined
+  // Issue #26 task-efficiency: derive the episode from the shot when the caller did not
+  // pass one, then attach the work item (shot item when a storyboard is set, else the
+  // episode item). Ledger failures never block generation — ensureWorkItem returns undefined.
+  let episodeId = fields.episodeId
+  if (!episodeId && fields.storyboardId) {
+    const [sb] = await db.select({ episodeId: schema.storyboards.episodeId })
+      .from(schema.storyboards).where(eq(schema.storyboards.id, fields.storyboardId))
+    episodeId = sb?.episodeId
+  }
+  const workItemId = fields.storyboardId
+    ? await ensureWorkItem({ kind: 'shot', dramaId: fields.dramaId ?? 0, episodeId, shotId: fields.storyboardId })
+    : (fields.dramaId && episodeId ? await ensureWorkItem({ kind: 'episode', dramaId: fields.dramaId, episodeId }) : undefined)
   const res = await db.insert(schema.sysTask).values({
     type,
     ...fields,
+    episodeId,
+    workItemId,
     provider: config.provider,
+    // Issue #26: real-money supplier fee stays in its own columns, never folded into tokens
+    feeAmount: fee?.amount,
+    feeCurrency: fee?.currency,
     params: JSON.stringify(params),
     status: 'processing',
     createdAt: ts,
@@ -369,6 +393,21 @@ async function translatePromptToEnglish(prompt: string, taskLabel_: string, id: 
     } as any)
     if (!resp.ok) throw new Error(`translate API ${resp.status}`)
     const result = await resp.json() as any
+    // Issue #26: copywriting LLM usage ledger (translation step inside the image task)
+    const usage = parseChatUsage(result)
+    if (usage) {
+      const [t] = await db.select({ dramaId: schema.sysTask.dramaId, episodeId: schema.sysTask.episodeId, storyboardId: schema.sysTask.storyboardId })
+        .from(schema.sysTask).where(eq(schema.sysTask.id, id))
+      await recordLlmUsage({
+        dramaId: t?.dramaId ?? undefined,
+        episodeId: t?.episodeId ?? undefined,
+        shotId: t?.storyboardId ?? undefined,
+        source: 'prompt-translation',
+        model: textConfig.model,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+      })
+    }
     let translated = result?.choices?.[0]?.message?.content?.trim()
     if (!translated) return prompt
     if (anchors.length) {

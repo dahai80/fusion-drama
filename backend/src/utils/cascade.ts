@@ -124,6 +124,9 @@ export async function cascadeDeleteDrama(dramaId: number): Promise<CascadeResult
     rows.novel_segments = (await db.delete(schema.novelSegments).where(eq(schema.novelSegments.dramaId, dramaId))).changes ?? 0
     rows.novel_episode_plans = (await db.delete(schema.novelEpisodePlans).where(eq(schema.novelEpisodePlans.dramaId, dramaId))).changes ?? 0
     rows.prompt_history = (await db.delete(schema.promptHistory).where(eq(schema.promptHistory.dramaId, dramaId))).changes ?? 0
+    // Issue #26: task-efficiency ledger rows are drama-anchored
+    rows.work_items = (await db.delete(schema.workItems).where(eq(schema.workItems.dramaId, dramaId))).changes ?? 0
+    rows.llm_usage = (await db.delete(schema.llmUsage).where(eq(schema.llmUsage.dramaId, dramaId))).changes ?? 0
     rows.dramas = (await db.delete(schema.dramas).where(eq(schema.dramas.id, dramaId))).changes ?? 0
 
     const filesResult = await deleteFiles(files, 'none')
@@ -164,6 +167,9 @@ export async function cascadeDeleteEpisode(episodeId: number): Promise<CascadeRe
             : eq(schema.sysTaskEvents.episodeId, episodeId),
     )).changes ?? 0
     rows.episodes = (await db.delete(schema.episodes).where(eq(schema.episodes.id, episodeId))).changes ?? 0
+    // Issue #26: episode work items (shot items + episode parent item) and their LLM usage rows
+    rows.work_items = (await db.delete(schema.workItems).where(eq(schema.workItems.episodeId, episodeId))).changes ?? 0
+    rows.llm_usage = (await db.delete(schema.llmUsage).where(eq(schema.llmUsage.episodeId, episodeId))).changes ?? 0
 
     const filesResult = await deleteFiles(files, 'none')
     console.log(`[cascade] episode ${episodeId} hard-deleted:`, JSON.stringify({ rows, files: { deleted: filesResult.deleted, kept: filesResult.kept } }))

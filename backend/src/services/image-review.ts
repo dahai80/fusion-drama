@@ -13,6 +13,9 @@ import fs from 'fs'
 import { getActiveConfig, getTextProviderBaseUrl } from './ai.js'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger.js'
 import { getContainedAbsolutePath } from '../utils/storage.js'
+import { db, schema } from '../db/index.js'
+import { eq } from 'drizzle-orm'
+import { parseChatUsage, recordLlmUsage } from './work-ledger.js'
 
 export interface ImageReview {
     score: number
@@ -121,6 +124,21 @@ export async function reviewGeneratedImage(
         })
         if (!resp.ok) throw new Error(`review API ${resp.status}`)
         const result: any = await resp.json()
+        // Issue #26: VLM review usage lands in the LLM ledger (attributed via the task row)
+        const usage = parseChatUsage(result)
+        if (usage) {
+            const [t] = await db.select({ dramaId: schema.sysTask.dramaId, episodeId: schema.sysTask.episodeId, storyboardId: schema.sysTask.storyboardId })
+                .from(schema.sysTask).where(eq(schema.sysTask.id, taskId))
+            await recordLlmUsage({
+                dramaId: t?.dramaId ?? undefined,
+                episodeId: t?.episodeId ?? undefined,
+                shotId: t?.storyboardId ?? undefined,
+                source: 'image-review',
+                model: reviewModelName(),
+                promptTokens: usage.promptTokens,
+                completionTokens: usage.completionTokens,
+            })
+        }
         const review = parseReviewJson(String(result?.choices?.[0]?.message?.content || ''))
         if (!review) throw new Error('review response not parseable JSON')
         logTaskProgress(taskLabel, 'image-review-done', { id: taskId, ms: Date.now() - started, ...review })
